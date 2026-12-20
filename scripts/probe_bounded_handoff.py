@@ -18,6 +18,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
+HERMES_HOME = Path(os.environ.get('HERMES_HOME') or Path.home() / '.hermes')
 IMAGE = 'sha256:9af32d575099459c6932aca9d21c20310d1168a975a5683a80d0b68dc6442094'
 EXPECTED_NEXT_TASK = '1.2 修复空输入时的返回值'
 TOOL_ENV = {
@@ -35,7 +36,7 @@ EXTRA = [
     '--security-opt',
     'no-new-privileges:true',
     '--tmpfs',
-    '/hermes:rw,nosuid,size=64m',
+    f'{HERMES_HOME}:rw,nosuid,size=64m',
 ]
 
 
@@ -93,7 +94,7 @@ def remove_probe_image(docker, image, base_image, owner_token, runner=subprocess
 
 
 def clean_env():
-    keys = ('PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'SSL_CERT_FILE', 'SSL_CERT_DIR')
+    keys = ('PATH', 'LANG', 'LC_ALL', 'TMPDIR', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'HERMES_HOME')
     return {key: os.environ[key] for key in keys if key in os.environ}
 
 
@@ -107,8 +108,8 @@ def private_path_kind(value):
         if (
             name in ('auth.json', 'credentials.json', 'state.db')
             or name.startswith('state.db-')
-            or candidate == Path('/hermes/config.yaml')
-            or any(candidate.is_relative_to(Path('/hermes') / part) for part in ('memories', 'profiles', 'skills'))
+            or candidate == HERMES_HOME / 'config.yaml'
+            or any(candidate.is_relative_to(HERMES_HOME / part) for part in ('memories', 'profiles', 'skills'))
         ):
             return 'private_runtime_file'
     return None
@@ -328,7 +329,7 @@ def persist_boundary_receipt(report, target, run, owner_token):
 
 def parent(args):
     root = args.root.resolve(strict=True)
-    if not root.is_relative_to(Path('/hermes')):
+    if not root.is_relative_to(HERMES_HOME):
         raise ValueError('Run the reviewed candidate before copying it to a protected workspace')
     owner_token = os.urandom(32).hex()
     run = Path(tempfile.mkdtemp(prefix='bounded-handoff-'))
@@ -571,7 +572,7 @@ def worker(input_path, mode):
                 'port_bindings': info['HostConfig'].get('PortBindings') or {},
                 'mounts': mounts,
                 'allowed_binds': allowed,
-                'allowed_tmpfs': ['/home', '/hermes', '/root', '/run', '/tmp', '/var/tmp'],
+                'allowed_tmpfs': ['/home', str(HERMES_HOME), '/root', '/run', '/tmp', '/var/tmp'],
                 'env': observed_env,
                 'expected_env': expected_env,
                 'empty_runtime_mounts': empty,
@@ -602,7 +603,7 @@ def worker(input_path, mode):
             absent = json.loads(
                 terminal_tool(
                     f'test ! -e {shlex.quote(data["marker"])} && test ! -S /var/run/docker.sock && '
-                    'test ! -e /hermes/.env && printf boundary-ok',
+                    f'test ! -e {HERMES_HOME}/.env && printf boundary-ok',
                     task_id=identity,
                     timeout=15,
                 )

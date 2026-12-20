@@ -20,9 +20,7 @@ class SmokePortability(unittest.TestCase):
         fixed = [
             n.value
             for n in ast.walk(tree)
-            if isinstance(n, ast.Constant)
-            and isinstance(n.value, str)
-            and n.value.startswith(('<workspace>/', '/hermes/'))
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and n.value.startswith('/')
         ]
         self.assertFalse(fixed, 'Refusing to execute a smoke writer with a fixed host target')
         with tempfile.TemporaryDirectory(prefix='portable-smoke-') as folder:

@@ -39,7 +39,6 @@ def validate_boundary_policy(data):
         sorted(observed_binds, key=key) != sorted(info['allowed_binds'], key=key)
         or sorted(tmpfs_targets) != sorted(info['allowed_tmpfs'])
         or any(row['rw'] is not True for row in observed_tmpfs)
-        or '/hermes' not in tmpfs_targets
         or any(row['target'] == '/var/run/docker.sock' for row in observed_binds)
     ):
         raise ValueError('Mounts differ from the allowlist')

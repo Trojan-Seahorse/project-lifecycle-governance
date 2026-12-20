@@ -16,6 +16,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+HERMES_HOME = os.environ.get('HERMES_HOME') or str(Path.home() / '.hermes')
 SCRIPT = ROOT / 'scripts/verify_resume_path.py'
 sys.path.insert(0, str(ROOT / 'scripts'))
 
@@ -779,12 +780,12 @@ class EvidenceChecks(unittest.TestCase):
                 'port_bindings': {},
                 'mounts': [
                     {'type': 'bind', 'source': '/tmp/workspace', 'target': '/workspace', 'rw': True},
-                    {'type': 'tmpfs', 'source': '', 'target': '/hermes', 'rw': True},
+                    {'type': 'tmpfs', 'source': '', 'target': HERMES_HOME, 'rw': True},
                 ],
                 'allowed_binds': [
                     {'type': 'bind', 'source': '/tmp/workspace', 'target': '/workspace', 'rw': True},
                 ],
-                'allowed_tmpfs': ['/hermes'],
+                'allowed_tmpfs': [HERMES_HOME],
                 'env': {},
                 'expected_env': {},
                 'empty_runtime_mounts': True,
@@ -987,12 +988,12 @@ class EvidenceChecks(unittest.TestCase):
             )
             data['inspection']['mounts'] = [
                 {'type': 'bind', 'source': '/fixture', 'target': '/workspace', 'rw': True},
-                {'type': 'tmpfs', 'source': '', 'target': '/hermes', 'rw': True},
+                {'type': 'tmpfs', 'source': '', 'target': HERMES_HOME, 'rw': True},
             ]
             data['inspection']['allowed_binds'] = [
                 {'type': 'bind', 'source': '/fixture', 'target': '/workspace', 'rw': True}
             ]
-            data['inspection']['allowed_tmpfs'] = ['/hermes']
+            data['inspection']['allowed_tmpfs'] = [HERMES_HOME]
             data.update(
                 {
                     'actual_tool_calls': [
@@ -1090,7 +1091,7 @@ class EvidenceChecks(unittest.TestCase):
             data = {
                 'result': 'PASS',
                 'sources': {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in required},
-                'inspection': {'mounts': [{'type': 'volume', 'target': '/hermes'}]},
+                'inspection': {'mounts': [{'type': 'volume', 'target': HERMES_HOME}]},
                 'actual_tool_calls': [{'name': 'read_file', 'arguments': {'path': 'START.md'}}],
                 'transcript': {'files_read': ['START.md'], 'task_ids': ['recover-current']},
             }
@@ -1200,8 +1201,10 @@ class EvidenceChecks(unittest.TestCase):
                 text=True,
                 timeout=30,
             )
-            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             report = json.loads(result.stdout)
+            if result.returncode == 2 and report.get('result') == 'NOT_RUN':
+                self.skipTest('Hermes prompt loader is unavailable on this host')
+            self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             self.assertEqual(report['result'], 'PASS')
             self.assertFalse((root / 'evidence').exists())
 

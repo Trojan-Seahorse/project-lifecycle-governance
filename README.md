@@ -61,4 +61,4 @@ python3 scripts/bootstrap_root.py --bundle /tmp/repo.tar.gz --dest /path/to/new-
 
 ## 说明
 
-本仓库由内部参考根的可移植包脱敏导出：宿主路径与内部项目名以占位符表示（`<project-root>`、`<HERMES_HOME>`、`<试点项目>` 等）；不包含 `evidence/`、`deployment.json` 等运行期状态。
+本仓库（参考根）是通用脚手架：宿主路径与内部项目名以占位符表示（`<project-root>`、`<HERMES_HOME>`、`<试点项目>` 等）；Hermes 适配器读取环境变量 `HERMES_HOME`（缺省 `~/.hermes`）；`evidence/`、`deployment.json` 等运行期状态不入库。
