@@ -1282,6 +1282,16 @@ class ScaffoldConfigChecks(unittest.TestCase):
             self.assertEqual(json.loads(proc.stdout)['result'], 'NOT_RUN')
 
 
+class DisciplineTemplateChecks(unittest.TestCase):
+    def test_process_discipline_template_is_complete(self):
+        template = ROOT / 'docs/templates/process-disciplines.md'
+        self.assertTrue(template.is_file())
+        text = template.read_text(encoding='utf-8')
+        for heading in ('需求澄清', '先复现再修', '根因调查', '写 / 改 skill 前先看基线', '防合理化表'):
+            self.assertIn(heading, text)
+        self.assertIn('上次跑过 PASS', text)
+
+
 class LicenseChecks(unittest.TestCase):
     def test_repository_carries_license(self):
         license_file = ROOT / 'LICENSE'

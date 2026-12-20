@@ -60,6 +60,7 @@ python3 scripts/bootstrap_root.py --bundle /tmp/repo.tar.gz --dest /path/to/new-
 - 两个 Hermes 适配件：`verify_project_rules.py`（读取 Hermes prompt loader；导入失败返回 `NOT_RUN`）与 `probe_bounded_handoff.py`（需要 Hermes 宿主与 Docker）。
 - `Makefile` 依赖 POSIX `sh`；Windows 可用 `justfile`。
 - 报告模板：`docs/templates/full-process-audit-report.md`（全流程审核报告）、`docs/templates/stage-report.md`（阶段性报告）。
+- 过程纪律：`docs/templates/process-disciplines.md`（需求澄清 / 先复现再修 / 根因调查 / 写 skill 先看基线 / 防合理化表）。
 
 ## 许可
 
