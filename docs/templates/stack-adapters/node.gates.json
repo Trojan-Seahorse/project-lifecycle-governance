@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "stack": "node",
+  "gates": [
+    {"id": "lint", "command": ["npx", "eslint", "."]},
+    {"id": "types", "command": ["npx", "tsc", "--noEmit"]},
+    {"id": "tests", "command": ["npx", "vitest", "run"]}
+  ]
+}

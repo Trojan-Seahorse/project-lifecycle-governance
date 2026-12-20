@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "stack": "python",
+  "gates": [
+    {"id": "lint", "command": ["ruff", "check", "scripts", "tests"]},
+    {"id": "format", "command": ["ruff", "format", "--check", "scripts", "tests"]},
+    {"id": "tests", "command": ["python3", "-m", "unittest", "discover", "-s", "tests"]}
+  ]
+}

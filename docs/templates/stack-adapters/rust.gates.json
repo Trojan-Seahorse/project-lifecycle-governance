@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "stack": "rust",
+  "gates": [
+    {"id": "fmt", "command": ["cargo", "fmt", "--check"]},
+    {"id": "clippy", "command": ["cargo", "clippy", "--all-targets", "--", "-D", "warnings"]},
+    {"id": "tests", "command": ["cargo", "test", "--all"]}
+  ]
+}
