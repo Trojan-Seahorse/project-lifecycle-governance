@@ -1282,6 +1282,14 @@ class ScaffoldConfigChecks(unittest.TestCase):
             self.assertEqual(json.loads(proc.stdout)['result'], 'NOT_RUN')
 
 
+class LicenseChecks(unittest.TestCase):
+    def test_repository_carries_license(self):
+        license_file = ROOT / 'LICENSE'
+        self.assertTrue(license_file.is_file())
+        text = license_file.read_text(encoding='utf-8')
+        self.assertIn('Attribution-NonCommercial-ShareAlike 4.0 International', text)
+
+
 class EntrypointChecks(unittest.TestCase):
     def test_make_and_just_expose_closeout_and_gates_targets(self):
         makefile = (ROOT / 'Makefile').read_text(encoding='utf-8')

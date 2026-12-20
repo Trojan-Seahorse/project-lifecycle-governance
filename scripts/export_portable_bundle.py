@@ -17,6 +17,7 @@ def export_bundle(root, output):
     required = (
         'AGENTS.md',
         'README.md',
+        'LICENSE',
         'START.md',
         'Makefile',
         'justfile',

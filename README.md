@@ -59,6 +59,10 @@ python3 scripts/bootstrap_root.py --bundle /tmp/repo.tar.gz --dest /path/to/new-
 - `Makefile` 依赖 POSIX `sh`；Windows 可用 `justfile`。
 - 报告模板：`docs/templates/full-process-audit-report.md`（全流程审核报告）、`docs/templates/stage-report.md`（阶段性报告）。
 
+## 许可
+
+本仓库代码与文档以 CC BY-NC-SA 4.0 发布（见 `LICENSE`）。
+
 ## 说明
 
 本仓库（参考根）是通用脚手架：宿主路径与内部项目名以占位符表示（`<project-root>`、`<HERMES_HOME>`、`<试点项目>` 等）；Hermes 适配器读取环境变量 `HERMES_HOME`（缺省 `~/.hermes`）；`evidence/`、`deployment.json` 等运行期状态不入库。

@@ -5,12 +5,12 @@
 
 ## 1. 根目录只放“入口 + 配置”，不放草稿
 
-允许的根文件（默认）：`AGENTS.md`、`START.md`、`README.md`、`PORTABLE.md`、`Makefile`、`justfile`、`gates.json`、`scaffold.json`、`ruff.toml`、`.gitignore`、`deployment.json`（运行期清单）。
+允许的根文件（默认）：`AGENTS.md`、`START.md`、`README.md`、`PORTABLE.md`、`Makefile`、`justfile`、`gates.json`、`scaffold.json`、`ruff.toml`、`.gitignore`、`deployment.json`（运行期清单）；如带 `LICENSE`，在 `scaffold.json` 的 `workspace.root_files` 里登记。
 
 允许的根目录（默认）：`docs/`、`research/`、`openspec/`、`scripts/`、`tests/`、`evidence/`。
 
 - 研究/调研/评估备忘：放 `research/`，文件名 `主题-YYYYMMDD.md`（例：`根因治理-权威方案-20261213.md`）。
-- 其它根级文件/目录如需保留，写进 `scaffold.json` 的 `workspace.root_files` / `workspace.root_dirs` 白名单，而不是随手放。
+- 其它根级文件/目录如需保留，写进 `scaffold.json` 的 `workspace.root_files` / `workspace.root_dirs` 白名单，而不是随手放（例：本仓库把 `LICENSE` 列入 `workspace.root_files`）。
 
 ## 2. 固定位置（事实正本）
 
