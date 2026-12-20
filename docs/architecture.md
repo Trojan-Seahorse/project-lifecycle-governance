@@ -48,6 +48,7 @@ flowchart TD
 | `make signoff CHANGE=<名>` | 签核收据校验（含可选签名 `--signers/--identity`） |
 | `make gates` / `just gates` | 跨栈门（读 `gates.json`，写 `evidence/gates.json`） |
 | `python3 scripts/bootstrap_root.py --bundle … --dest …` | 新根：校验 bundle manifest/sha256 并解包 |
+| `make workspace` / `just workspace` | 根目录布局检查（`verify_workspace.py`；约定见 `docs/templates/file-organization.md`） |
 
 ## 三层职责
 

@@ -16,6 +16,7 @@ def export_bundle(root, output):
     output = Path(output).resolve()
     required = (
         'AGENTS.md',
+        'README.md',
         'START.md',
         'Makefile',
         'justfile',

@@ -32,6 +32,9 @@ signoff change="":
 gates:
     python3 scripts/run_gates.py --root .
 
+workspace:
+    python3 scripts/verify_workspace.py --root .
+
 check change="":
     #!/usr/bin/env sh
     set -e

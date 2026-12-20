@@ -1,6 +1,6 @@
 UNIT := python3 -m unittest discover -s tests
 
-.PHONY: status check smoke test lint perf acceptance signoff gates
+.PHONY: status check smoke test lint perf acceptance signoff gates workspace
 status:
 	@python3 scripts/lifecycle_status.py $(ARGS)
 check:
@@ -25,3 +25,5 @@ signoff:
 	python3 scripts/verify_signoff.py --root . --change "$(CHANGE)"
 gates:
 	python3 scripts/run_gates.py --root .
+workspace:
+	python3 scripts/verify_workspace.py --root .

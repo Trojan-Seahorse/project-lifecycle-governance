@@ -1294,6 +1294,61 @@ class EntrypointChecks(unittest.TestCase):
         self.assertIn('scripts/run_gates.py', makefile)
 
 
+class WorkspaceChecks(unittest.TestCase):
+    def make_root(self, entries, gitignore=True, scaffold=None):
+        folder = tempfile.TemporaryDirectory(prefix='workspace-check-')
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        for name in entries:
+            target = root / name
+            if name.endswith('/'):
+                target.mkdir(parents=True)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text('x', encoding='utf-8')
+        if gitignore:
+            (root / '.gitignore').write_text(
+                'evidence/\ndeployment.json\n.ruff_cache/\n__pycache__/\n', encoding='utf-8'
+            )
+        if scaffold is not None:
+            (root / 'scaffold.json').write_text(json.dumps(scaffold), encoding='utf-8')
+        return root
+
+    def run_check(self, root):
+        proc = subprocess.run(
+            [sys.executable, str(ROOT / 'scripts/verify_workspace.py'), '--root', str(root)],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        return proc, json.loads(proc.stdout)
+
+    def test_clean_layout_passes_and_unexpected_file_fails(self):
+        root = self.make_root(['AGENTS.md', 'docs/', 'research/', 'openspec/', 'scripts/', 'tests/', 'evidence/'])
+        proc, data = self.run_check(root)
+        self.assertEqual((proc.returncode, data['result']), (0, 'PASS'), data)
+        (root / 'scratch-notes.md').write_text('x', encoding='utf-8')
+        proc, data = self.run_check(root)
+        self.assertEqual(data['result'], 'FAIL')
+        self.assertTrue(any('scratch-notes.md' in item for item in data['problems']))
+
+    def test_scaffold_workspace_allowlist_extends(self):
+        root = self.make_root(['AGENTS.md', 'docs/', 'NOTES.md'], scaffold={'workspace': {'root_files': ['NOTES.md']}})
+        proc, data = self.run_check(root)
+        self.assertEqual((proc.returncode, data['result']), (0, 'PASS'), data)
+
+    def test_missing_gitignore_entries_fail(self):
+        root = self.make_root(['AGENTS.md', 'docs/'], gitignore=False)
+        (root / '.gitignore').write_text('*.pyc\n', encoding='utf-8')
+        proc, data = self.run_check(root)
+        self.assertEqual(data['result'], 'FAIL')
+        self.assertTrue(any('evidence/' in item for item in data['problems']))
+
+    def test_repository_root_layout_passes(self):
+        proc, data = self.run_check(ROOT)
+        self.assertEqual((proc.returncode, data['result']), (0, 'PASS'), data)
+
+
 class CodeGateChecks(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(prefix='code-gate-')
