@@ -19,15 +19,16 @@
 | `docs/` | 架构、平台覆盖、标准采用、待办；`docs/templates/` 为模板 |
 | `Makefile` / `justfile` | 统一任务入口（`just` 为跨平台镜像） |
 | `gates.json` | 本仓库的跨栈门声明 |
-| `scaffold.json` | 项目规则期望（标题、条数） |
+| `scaffold.json` | 项目规则期望（标题、条数）与 `workspace` 白名单扩展 |
 | `ruff.toml` | Python 代码门配置 |
 | `PORTABLE.md` | 移植/使用说明 |
+| `LICENSE` | 许可（CC BY-NC-SA 4.0） |
 
 ## 快速开始（新项目根）
 
 1. 克隆或解包本仓库到你的项目根。
 2. 准备工具：`python3`、`openspec` 2.4.1、`ruff` 0.17.8；可选 `just`。安装剧本见 `docs/templates/tooling-install.md`。
-3. 改 `AGENTS.md` 为你的项目规则，并同步 `scaffold.json` 的 `project_rules.title` / `project_rules.rules`；把 `START.md` 的「项目全生命周期阶段：」行改成你的阶段。
+3. 改 `AGENTS.md` 为你的项目规则，并同步 `scaffold.json` 的 `project_rules.title` / `project_rules.rules`；把 `START.md` 的「项目全生命周期阶段：」行改成你的阶段；根目录带额外文件/目录时登记到 `scaffold.json` 的 `workspace.root_files` / `workspace.root_dirs`。
 4. 跑 `make check`（或 `just check`）。
 5. 新改动：`openspec new change <name>`，写 `proposal.md` / `design.md` / `specs/` / `tasks.md`；
    收尾：`make acceptance CHANGE=<name>`、`make signoff CHANGE=<name>`（需要时）、`make perf CHANGE=<name>`、`make gates`。
@@ -44,6 +45,7 @@
 | `make acceptance CHANGE=<名>` | 验收条款 ↔ 测试映射 + rollback 校验 |
 | `make signoff CHANGE=<名>` | 签核收据校验（可选 Ed25519 签名） |
 | `make gates` / `just gates` | 跨栈门禁（读 `gates.json` 写 `evidence/gates.json`） |
+| `make workspace` / `just workspace` | 根目录布局检查（`verify_workspace.py`；约定见 `docs/templates/file-organization.md`） |
 
 ## 新根启动（可移植包）
 
