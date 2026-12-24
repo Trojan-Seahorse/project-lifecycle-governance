@@ -85,6 +85,10 @@
 - **WHEN** 机制检查证据缺失
 - **THEN** 对应核验为NOT_RUN，不写PASS
 
+#### Scenario: Receipt result contradicts its own checks
+- **WHEN** 收据 `result=PASS` 但机制演练的 `checks` 未全为 true，或恢复路径收据的 `selection` 为 `NEEDS_SELECTION`
+- **THEN** 部署核验拒绝该收据并返回 FAIL
+
 #### Scenario: Source changes after receipt
 - **WHEN** 自动规则或核验脚本在成功证据产生后发生变化
 - **THEN** 当前核验失效，须重新运行才能回到PASS

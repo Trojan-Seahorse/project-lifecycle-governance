@@ -918,6 +918,124 @@ class EvidenceChecks(unittest.TestCase):
             self.assertEqual(result['verification']['synthetic_mechanism'], 'NOT_RUN')
             self.assertEqual(result['owner'], 'fixture')
 
+    def test_code_gate_writer_rejects_symlinked_evidence_dir(self):
+        with tempfile.TemporaryDirectory() as folder:
+            box = Path(folder)
+            root = box / 'root'
+            outside = box / 'outside-code-gate'
+            root.mkdir()
+            (root / 'evidence').symlink_to(outside, target_is_directory=True)
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / 'scripts/verify_code_gate.py'), '--root', str(root)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            self.assertEqual((proc.returncode, json.loads(proc.stdout)['result']), (1, 'FAIL'))
+            self.assertFalse((outside / 'code-gate.json').exists())
+
+    def test_mechanism_receipt_requires_all_six_checks_true(self):
+        mod = load('evidence_state')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'evidence').mkdir()
+            (root / 'scripts').mkdir()
+            (root / 'scripts/mechanism_smoke.py').write_text('x', encoding='utf-8')
+            digest = hashlib.sha256((root / 'scripts/mechanism_smoke.py').read_bytes()).hexdigest()
+            path = root / 'evidence/mechanism-smoke.json'
+            path.write_text(json.dumps({'result': 'PASS', 'sources': {'scripts/mechanism_smoke.py': digest}}))
+            self.assertEqual(mod.receipt_status(root, 'evidence/mechanism-smoke.json')['status'], 'FAIL')
+            path.write_text(
+                json.dumps(
+                    {
+                        'result': 'PASS',
+                        'sources': {'scripts/mechanism_smoke.py': digest},
+                        'checks': {'malformed_spec_rejected': True},
+                    }
+                )
+            )
+            self.assertEqual(mod.receipt_status(root, 'evidence/mechanism-smoke.json')['status'], 'FAIL')
+
+    def test_resume_receipt_selection_must_agree_with_result(self):
+        mod = load('evidence_state')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'evidence').mkdir()
+            (root / 'openspec/changes').mkdir(parents=True)
+            (root / 'scripts').mkdir()
+            files = {
+                'AGENTS.md': 'a',
+                'START.md': 'b',
+                'openspec/config.yaml': 'schema: spec-driven\n',
+                'scripts/verify_resume_path.py': 'x',
+            }
+            for name, content in files.items():
+                (root / name).write_text(content, encoding='utf-8')
+            sources = {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in files}
+            path = root / 'evidence/resume-path.json'
+            path.write_text(json.dumps({'result': 'PASS', 'selection': 'NEEDS_SELECTION', 'sources': sources}))
+            self.assertEqual(
+                mod.receipt_status(root, 'evidence/resume-path.json', required_sources=sources)['status'], 'FAIL'
+            )
+
+    def test_code_gate_rejects_symlinked_ruff_config(self):
+        with tempfile.TemporaryDirectory() as folder:
+            box = Path(folder)
+            root = box / 'root'
+            (root / 'scripts').mkdir(parents=True)
+            (root / 'tests').mkdir()
+            (root / 'scripts/a.py').write_text('pass\n', encoding='utf-8')
+            outside = box / 'outside-ruff.toml'
+            outside.write_text('line-length = 120\n', encoding='utf-8')
+            (root / 'ruff.toml').symlink_to(outside)
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / 'scripts/verify_code_gate.py'), '--root', str(root), '--no-write'],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(
+                (proc.returncode, json.loads(proc.stdout)['result']), (1, 'FAIL'), proc.stdout + proc.stderr
+            )
+
+    def test_code_gate_receipt_requires_real_pinned_command_results(self):
+        mod = load('evidence_state')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'evidence').mkdir()
+            (root / 'scripts').mkdir()
+            (root / 'scripts/verify_code_gate.py').write_text('pass\n', encoding='utf-8')
+            (root / 'ruff.toml').write_text('line-length = 120\n', encoding='utf-8')
+            sources = {
+                name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+                for name in ('scripts/verify_code_gate.py', 'ruff.toml')
+            }
+            receipt = {
+                'result': 'PASS',
+                'tool': 'ruff',
+                'version': '0.17.8',
+                'sources': sources,
+                'commands': [{'exit_code': 0}],
+            }
+            path = root / 'evidence/code-gate.json'
+            path.write_text(json.dumps(receipt), encoding='utf-8')
+            self.assertEqual(mod.receipt_status(root, 'evidence/code-gate.json')['status'], 'FAIL')
+
+    def test_deployment_writer_rejects_symlinked_output(self):
+        mod = load('capture_deployment')
+        with tempfile.TemporaryDirectory() as folder:
+            box = Path(folder)
+            root = box / 'root'
+            outside = box / 'outside.json'
+            (root / 'openspec/changes').mkdir(parents=True)
+            (root / 'openspec/config.yaml').write_text('schema: spec-driven\n', encoding='utf-8')
+            outside.write_text('{}', encoding='utf-8')
+            (root / 'deployment.json').symlink_to(outside)
+            with self.assertRaises(ValueError):
+                mod.capture(root)
+            self.assertEqual(outside.read_text(encoding='utf-8'), '{}')
+            self.assertFalse((root / 'evidence/new-process-check.json').exists())
+
     def test_rules_component_target_is_bound_to_selected_root(self):
         mod = load('evidence_state')
         with tempfile.TemporaryDirectory() as folder:
@@ -1191,6 +1309,62 @@ class EvidenceChecks(unittest.TestCase):
             (root / 'receipt.json').write_text(json.dumps(receipt), encoding='utf-8')
             self.assertEqual(mod.receipt_status(root, 'receipt.json')['status'], 'FAIL')
 
+    def test_project_rule_expectations_rejects_symlink_or_non_object_scaffold(self):
+        mod = load('verify_project_rules')
+        with tempfile.TemporaryDirectory() as folder:
+            box = Path(folder)
+            root = box / 'root'
+            root.mkdir()
+            outside = box / 'outside.json'
+            outside.write_text(json.dumps({'project_rules': {'title': '# x', 'rules': 1}}), encoding='utf-8')
+            (root / 'scaffold.json').symlink_to(outside)
+            with self.assertRaises(ValueError):
+                mod.expectations(root)
+            (root / 'scaffold.json').unlink()
+            (root / 'scaffold.json').write_text('["not", "object"]', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                mod.expectations(root)
+            (root / 'scaffold.json').write_text('{"project_rules": "x"}', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                mod.expectations(root)
+
+    def test_project_rule_expectations_reject_non_positive_or_bool_rules(self):
+        mod = load('verify_project_rules')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for value in (True, 0, -1, '6', 6.0):
+                (root / 'scaffold.json').write_text(
+                    json.dumps({'project_rules': {'title': '# x', 'rules': value}}), encoding='utf-8'
+                )
+                with self.assertRaises(ValueError):
+                    mod.expectations(root)
+            (root / 'scaffold.json').write_text(
+                json.dumps({'project_rules': {'title': '# x', 'rules': 6}}), encoding='utf-8'
+            )
+            self.assertEqual(mod.expectations(root)['rules'], 6)
+
+    def test_project_rule_writer_rejects_symlinked_evidence(self):
+        with tempfile.TemporaryDirectory() as folder:
+            box = Path(folder)
+            root = box / 'root'
+            (root / 'evidence').mkdir(parents=True)
+            (root / 'AGENTS.md').write_text(
+                '# 项目工程规范 · Agent 工作入口\n1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n', encoding='utf-8'
+            )
+            outside = box / 'outside.json'
+            outside.write_text('ORIGINAL', encoding='utf-8')
+            (root / 'evidence/project-rules-load.json').symlink_to(outside)
+            proc = subprocess.run(
+                [sys.executable, str(ROOT / 'scripts/verify_project_rules.py'), '--root', str(root)],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            self.assertEqual(
+                (proc.returncode, json.loads(proc.stdout)['result']), (1, 'FAIL'), proc.stdout + proc.stderr
+            )
+            self.assertEqual(outside.read_text(encoding='utf-8'), 'ORIGINAL')
+
     def test_project_rule_check_supports_read_only_mode(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -1459,8 +1633,8 @@ class CloseoutChecks(unittest.TestCase):
         (self.root / 'tests').mkdir()
         (self.root / 'tests/test_demo_mod.py').write_text(
             'import unittest\n\n\nclass DemoTests(unittest.TestCase):\n'
-            '    def test_pass(self):\n        pass\n\n'
-            '    def test_fail(self):\n        pass\n',
+            '    def test_pass(self):\n        self.assertTrue(True)\n\n'
+            '    def test_fail(self):\n        self.assertTrue(False)\n',
             encoding='utf-8',
         )
         self.acceptance = {
@@ -1509,6 +1683,46 @@ class CloseoutChecks(unittest.TestCase):
         proc, data = self.run_script('verify_acceptance.py', '--change', 'demo')
         self.assertTrue(any('rollback' in item for item in data['problems']))
 
+    def test_acceptance_rejects_symlinked_record_outside_root(self):
+        outside = self.root / 'openspec/changes/outside-acceptance.json'
+        outside.write_text(json.dumps(dict(self.acceptance, change='demo')), encoding='utf-8')
+        record = self.root / 'openspec/changes/demo/acceptance.json'
+        record.symlink_to(outside)
+        proc, data = self.run_script('verify_acceptance.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertTrue(any('symlink' in item or 'escape' in item for item in data['problems']))
+
+    def test_acceptance_rejects_non_object_json_record(self):
+        (self.root / 'openspec/changes/demo/acceptance.json').write_text('[]', encoding='utf-8')
+        proc, data = self.run_script('verify_acceptance.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertTrue(any('must be an object' in item for item in data['problems']))
+
+    def test_acceptance_does_not_import_test_module(self):
+        marker = self.root / 'import-side-effect.txt'
+        fixture = (self.root / 'tests/test_demo_mod.py').read_text(encoding='utf-8')
+        (self.root / 'tests/test_demo_mod.py').write_text(
+            f'from pathlib import Path\nPath({str(marker)!r}).write_text(\'imported\')\n' + fixture,
+            encoding='utf-8',
+        )
+        broken = dict(self.acceptance)
+        broken['clauses'] = [dict(clause) for clause in self.acceptance['clauses']]
+        broken['clauses'][0]['test'] = 'tests.test_demo_mod.DemoTests.test_pass'
+        self.write_acceptance(broken)
+        proc, data = self.run_script('verify_acceptance.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (0, 'PASS'), data)
+        self.assertFalse(marker.exists())
+
+    def test_acceptance_rejects_noop_test_target(self):
+        (self.root / 'tests/test_demo_mod.py').write_text('def test_noop():\n    pass\n', encoding='utf-8')
+        broken = dict(self.acceptance)
+        broken['clauses'] = [dict(clause) for clause in self.acceptance['clauses']]
+        broken['clauses'][0]['test'] = 'tests.test_demo_mod.test_noop'
+        self.write_acceptance(broken)
+        proc, data = self.run_script('verify_acceptance.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertTrue(any('test target' in item for item in data['problems']))
+
     def test_acceptance_rejects_missing_test_target(self):
         broken = dict(self.acceptance)
         broken['clauses'] = [dict(clause) for clause in self.acceptance['clauses']]
@@ -1535,6 +1749,78 @@ class CloseoutChecks(unittest.TestCase):
         self.write_acceptance(dict(self.acceptance, risk_triggers=['release']))
         proc, data = self.run_script('verify_acceptance.py', '--change', 'demo')
         self.assertEqual(data['result'], 'PASS')
+
+    def test_signoff_rejects_symlinked_acceptance_record(self):
+        outside = self.root / 'openspec/changes/outside-acceptance.json'
+        outside.write_text(json.dumps({'risk_triggers': ['release']}), encoding='utf-8')
+        (self.root / 'openspec/changes/demo/acceptance.json').symlink_to(outside)
+        proc, data = self.run_script('verify_signoff.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+
+    def test_signoff_rejects_symlinked_evidence_outside_root(self):
+        self.write_acceptance(dict(self.acceptance, risk_triggers=['release']))
+        box = self.root.parent
+        outside = box / 'outside-signoff-receipt.json'
+        outside.write_text(json.dumps({'result': 'PASS'}), encoding='utf-8')
+        receipt = self.root / 'evidence/code-gate.json'
+        receipt.parent.mkdir(exist_ok=True)
+        receipt.symlink_to(outside)
+        digest = hashlib.sha256(outside.read_bytes()).hexdigest()
+        signoff = {
+            'schema_version': 1,
+            'change': 'demo',
+            'decision': 'accept',
+            'reviewer': 'reviewer',
+            'acceptance': 'acceptance.json',
+            'evidence': {'evidence/code-gate.json': digest},
+            'rollback': 'rollback',
+            'residual_risks': [],
+        }
+        (self.root / 'openspec/changes/demo/signoff.json').write_text(json.dumps(signoff), encoding='utf-8')
+        proc, data = self.run_script('verify_signoff.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertTrue(any('outside' in item or 'evidence' in item for item in data['problems']))
+
+    def test_signoff_reject_decision_fails(self):
+        self.write_acceptance(dict(self.acceptance, risk_triggers=['release']))
+        receipt = self.root / 'evidence/code-gate.json'
+        receipt.parent.mkdir(exist_ok=True)
+        receipt.write_text(json.dumps({'result': 'PASS'}), encoding='utf-8')
+        digest = hashlib.sha256(receipt.read_bytes()).hexdigest()
+        signoff = {
+            'schema_version': 1,
+            'change': 'demo',
+            'decision': 'reject',
+            'reviewer': 'reviewer',
+            'acceptance': 'acceptance.json',
+            'evidence': {'evidence/code-gate.json': digest},
+            'rollback': 'rollback',
+            'residual_risks': [],
+        }
+        (self.root / 'openspec/changes/demo/signoff.json').write_text(json.dumps(signoff), encoding='utf-8')
+        proc, data = self.run_script('verify_signoff.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertTrue(any('reject decision' in item for item in data['problems']))
+
+    def test_signoff_rejects_non_object_json_record(self):
+        self.write_acceptance(dict(self.acceptance, risk_triggers=['release']))
+        (self.root / 'openspec/changes/demo/signoff.json').write_text('[]', encoding='utf-8')
+        proc, data = self.run_script('verify_signoff.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertTrue(any('must be an object' in item for item in data['problems']))
+
+    def test_signoff_rejects_malformed_acceptance(self):
+        self.write_acceptance(dict(self.acceptance, risk_triggers=['release']))
+        (self.root / 'openspec/changes/demo/acceptance.json').write_text('{invalid', encoding='utf-8')
+        proc, data = self.run_script('verify_signoff.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertTrue(any('acceptance.json' in item for item in data['problems']))
+
+    def test_signoff_rejects_unknown_risk_trigger(self):
+        self.write_acceptance(dict(self.acceptance, risk_triggers=['bogus']))
+        proc, data = self.run_script('verify_signoff.py', '--change', 'demo')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertTrue(any('risk_triggers' in item for item in data['problems']))
 
     def test_signoff_not_run_without_record_then_passes_and_goes_stale(self):
         self.write_acceptance(dict(self.acceptance, risk_triggers=['release']))
@@ -1645,6 +1931,71 @@ class CloseoutChecks(unittest.TestCase):
         )
         self.assertEqual(data['result'], 'FAIL')
 
+    def test_sign_receipt_does_not_report_pass_when_signature_is_stale(self):
+        if shutil.which('ssh-keygen') is None:
+            self.skipTest('ssh-keygen is unavailable')
+        receipt = self.root / 'evidence/receipt.json'
+        receipt.parent.mkdir(exist_ok=True)
+        receipt.write_text('{"result": "PASS"}', encoding='utf-8')
+        stale = receipt.with_name(receipt.name + '.sig')
+        stale.write_text('STALE-SIGNATURE', encoding='utf-8')
+        key = self.root / 'key'
+        subprocess.run(
+            ['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)], check=True, capture_output=True, timeout=30
+        )
+        proc, data = self.run_script('sign_receipt.py', 'sign', '--file', 'evidence/receipt.json', '--key', str(key))
+        self.assertEqual(data['result'], 'FAIL', data)
+        self.assertEqual(stale.read_text(encoding='utf-8'), 'STALE-SIGNATURE')
+
+    def test_sign_receipt_verify_rejects_symlinked_signature(self):
+        if shutil.which('ssh-keygen') is None:
+            self.skipTest('ssh-keygen is unavailable')
+        receipt = self.root / 'evidence/receipt.json'
+        receipt.parent.mkdir(exist_ok=True)
+        receipt.write_text('{"result": "PASS"}', encoding='utf-8')
+        key = self.root / 'key'
+        subprocess.run(
+            ['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)], check=True, capture_output=True, timeout=30
+        )
+        proc, data = self.run_script('sign_receipt.py', 'sign', '--file', 'evidence/receipt.json', '--key', str(key))
+        self.assertEqual(data['result'], 'PASS', data)
+        sig = receipt.with_name(receipt.name + '.sig')
+        outside = self.root.parent / 'outside-signature.sig'
+        sig.rename(outside)
+        sig.symlink_to(outside)
+        pub = (self.root / 'key.pub').read_text(encoding='utf-8').split()
+        signers = self.root / 'allowed_signers.sig'
+        signers.write_text(f'reviewer {pub[0]} {pub[1]}\n', encoding='utf-8')
+        proc, data = self.run_script(
+            'sign_receipt.py',
+            'verify',
+            '--file',
+            'evidence/receipt.json',
+            '--signers',
+            str(signers),
+            '--identity',
+            'reviewer',
+        )
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+
+    def test_sign_receipt_does_not_follow_symlinked_signature(self):
+        if shutil.which('ssh-keygen') is None:
+            self.skipTest('ssh-keygen is unavailable')
+        receipt = self.root / 'evidence/receipt.json'
+        receipt.parent.mkdir(exist_ok=True)
+        receipt.write_text('{"result": "PASS"}', encoding='utf-8')
+        outside = self.root.parent / 'outside-signature-target.txt'
+        outside.write_text('ORIGINAL', encoding='utf-8')
+        signature = receipt.with_name(receipt.name + '.sig')
+        signature.symlink_to(outside)
+        key = self.root / 'key'
+        subprocess.run(
+            ['ssh-keygen', '-q', '-t', 'ed25519', '-N', '', '-f', str(key)], check=True, capture_output=True, timeout=30
+        )
+        proc, data = self.run_script('sign_receipt.py', 'sign', '--file', 'evidence/receipt.json', '--key', str(key))
+        self.assertEqual(data['result'], 'FAIL', data)
+        self.assertEqual(outside.read_text(encoding='utf-8'), 'ORIGINAL')
+
     def test_sign_receipt_roundtrip_with_ssh_keygen(self):
         if shutil.which('ssh-keygen') is None:
             self.skipTest('ssh-keygen is unavailable')
@@ -1731,12 +2082,60 @@ class PerfGateChecks(unittest.TestCase):
         self.assertIn('openspec/changes/demo/perf.json', receipt['sources'])
         self.assertIn('python', receipt['environment'])
 
+    def test_perf_rejects_symlinked_record_outside_root(self):
+        outside = self.root / 'outside-perf.json'
+        outside.write_text(
+            json.dumps(
+                {
+                    'schema_version': 1,
+                    'command': [sys.executable, '-c', 'pass'],
+                    'repeats': 1,
+                    'metric': 'wall_ms',
+                    'threshold': 60000,
+                }
+            ),
+            encoding='utf-8',
+        )
+        (self.change / 'perf.json').symlink_to(outside)
+        proc, data = self.run_script('--no-write')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+
     def test_budget_exceeded_fails(self):
         self.write_budget(threshold=0.001)
         proc, data = self.run_script()
         self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'))
         receipt = json.loads((self.root / 'evidence/perf.json').read_text(encoding='utf-8'))
         self.assertEqual(receipt['result'], 'FAIL')
+
+    def test_rss_samples_do_not_inherit_previous_command_peak(self):
+        mod = load('verify_perf')
+        if mod.resource is None:
+            self.skipTest('resource is unavailable')
+        large, error = mod.measure(
+            self.root,
+            [sys.executable, '-c', 'data = bytearray(96 * 1024 * 1024)'],
+            1,
+            'max_rss_kb',
+        )
+        self.assertIsNone(error)
+        small, error = mod.measure(self.root, [sys.executable, '-c', 'pass'], 2, 'max_rss_kb')
+        self.assertIsNone(error)
+        self.assertEqual(len(small), 2)
+        for sample in small:
+            self.assertGreater(sample, 0)
+            self.assertLess(sample, large[0] / 2, (large, small))
+
+    def test_rss_receipt_records_independent_samples(self):
+        self.write_budget(
+            command=[sys.executable, '-c', 'data = bytearray(64 * 1024 * 1024)'],
+            metric='max_rss_kb',
+            repeats=2,
+            threshold=1000000,
+        )
+        proc, data = self.run_script('--no-write')
+        self.assertEqual((proc.returncode, data['result']), (0, 'PASS'), data)
+        self.assertEqual(len(data['samples']), 2)
+        self.assertGreater(min(data['samples']), 0)
 
     def test_invalid_budget_record_fails(self):
         self.write_budget(metric='bogus')
@@ -1777,6 +2176,24 @@ class PerfGateChecks(unittest.TestCase):
         )
         data = json.loads(proc.stdout)
         self.assertEqual((proc.returncode, data['result']), (2, 'BLOCKED'))
+
+    def test_perf_writer_rejects_symlinked_evidence_dir(self):
+        self.write_budget()
+        outside = self.root / 'outside-perf'
+        outside.mkdir()
+        (self.root / 'evidence').symlink_to(outside, target_is_directory=True)
+        proc, data = self.run_script()
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertFalse((outside / 'perf.json').exists())
+
+    def test_perf_rejects_symlinked_source_outside_root(self):
+        outside = self.root / 'outside-source.txt'
+        outside.write_text('outside', encoding='utf-8')
+        (self.root / 'local.py').symlink_to(outside)
+        self.write_budget(sources=['local.py'])
+        proc, data = self.run_script('--no-write')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertTrue(any('escapes project' in item for item in data['problems']))
 
     def test_benchmark_command_failure_fails(self):
         self.write_budget(command=[sys.executable, '-c', 'raise SystemExit(3)'])
@@ -1824,6 +2241,16 @@ class GatesRunnerChecks(unittest.TestCase):
         self.assertEqual([row['id'] for row in receipt['gates']], ['lint', 'tests'])
         self.assertIn('gates.json', receipt['sources'])
 
+    def test_gates_rejects_symlinked_record_outside_root(self):
+        outside = self.root / 'outside-gates.json'
+        outside.write_text(
+            json.dumps({'schema_version': 1, 'gates': [{'id': 'a', 'command': [sys.executable, '-c', 'pass']}]}),
+            encoding='utf-8',
+        )
+        (self.root / 'gates.json').symlink_to(outside)
+        proc, data = self.run_script()
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+
     def test_failing_required_gate_fails(self):
         self.write_gates([{'id': 'lint', 'command': [sys.executable, '-c', 'raise SystemExit(3)']}])
         proc, data = self.run_script()
@@ -1847,6 +2274,23 @@ class GatesRunnerChecks(unittest.TestCase):
         self.assertEqual(data['result'], 'FAIL')
         self.assertTrue(any('command' in item for item in data['problems']))
 
+    def test_invalid_gates_record_invalidates_stale_receipt(self):
+        (self.root / 'evidence').mkdir()
+        (self.root / 'evidence/gates.json').write_text('{"result":"PASS","old":true}', encoding='utf-8')
+        self.write_gates([{'id': 'lint', 'command': []}])
+        proc, data = self.run_script()
+        self.assertEqual(data['result'], 'FAIL')
+        self.assertFalse((self.root / 'evidence/gates.json').exists())
+
+    def test_receipt_writer_rejects_symlinked_evidence_dir(self):
+        outside = self.root.parent / 'outside-gates'
+        (self.root / 'evidence').symlink_to(outside, target_is_directory=True)
+        self.write_gates([{'id': 'lint', 'command': [sys.executable, '-c', 'pass']}])
+        proc, data = self.run_script()
+        self.assertEqual(data['result'], 'FAIL')
+        self.assertTrue(any('inside the project root' in item for item in data['problems']))
+        self.assertFalse((outside / 'gates.json').exists())
+
     def test_no_write_does_not_write_receipt(self):
         self.write_gates([{'id': 'lint', 'command': [sys.executable, '-c', 'pass']}])
         proc, data = self.run_script('--no-write')
@@ -1866,6 +2310,74 @@ class JustfileChecks(unittest.TestCase):
         proc = subprocess.run(['just', 'lint'], cwd=ROOT, capture_output=True, text=True, timeout=120)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn('"result": "PASS"', proc.stdout)
+
+
+class RootBoundaryChecks(unittest.TestCase):
+    def test_change_lookup_finds_archived_change_by_short_name(self):
+        mod = load('change_lookup')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            archived = root / 'openspec/changes/archive/2026-12-20-add-closeout-kit'
+            archived.mkdir(parents=True)
+            self.assertEqual(mod.find_change(root, 'add-closeout-kit'), archived)
+            self.assertEqual(mod.find_change(root, '2026-12-20-add-closeout-kit'), archived)
+
+    def test_change_lookup_rejects_symlinked_active_change(self):
+        mod = load('change_lookup')
+        with tempfile.TemporaryDirectory() as folder:
+            box = Path(folder)
+            root = box / 'root'
+            outside = box / 'outside'
+            (root / 'openspec/changes').mkdir(parents=True)
+            outside.mkdir()
+            (outside / 'acceptance.json').write_text('{"fixture": true}', encoding='utf-8')
+            (root / 'openspec/changes/escape').symlink_to(outside, target_is_directory=True)
+            with self.assertRaises(ValueError):
+                mod.find_change(root, 'escape')
+
+    def test_workspace_rejects_symlinked_gitignore(self):
+        mod = load('verify_workspace')
+        with tempfile.TemporaryDirectory() as folder:
+            box = Path(folder)
+            root = box / 'root'
+            root.mkdir()
+            outside = box / 'outside-gitignore'
+            outside.write_text('evidence/\ndeployment.json\n.ruff_cache/\n__pycache__/\n', encoding='utf-8')
+            (root / '.gitignore').symlink_to(outside)
+            with self.assertRaises(ValueError):
+                mod.check(root)
+
+    def test_bootstrap_manifest_is_allowed_at_root(self):
+        mod = load('verify_workspace')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'bundle-manifest.json').write_text('{}', encoding='utf-8')
+            self.assertEqual(mod.check(root)['result'], 'PASS')
+
+    def test_workspace_rejects_non_list_scaffold_allowlist(self):
+        mod = load('verify_workspace')
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'scaffold.json').write_text('{"workspace": {"root_files": "abc"}}', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                mod.check(root)
+            (root / 'scaffold.json').write_text('{"workspace": {"root_files": 123}}', encoding='utf-8')
+            with self.assertRaises(ValueError):
+                mod.check(root)
+
+    def test_workspace_check_rejects_symlinked_allowed_dir(self):
+        mod = load('verify_workspace')
+        with tempfile.TemporaryDirectory() as folder:
+            box = Path(folder)
+            root = box / 'root'
+            outside = box / 'outside'
+            root.mkdir()
+            outside.mkdir()
+            (outside / 'unexpected.txt').write_text('fixture', encoding='utf-8')
+            (root / 'docs').symlink_to(outside, target_is_directory=True)
+            report = mod.check(root)
+            self.assertEqual(report['result'], 'FAIL')
+            self.assertTrue(any('escapes project' in item for item in report['problems']))
 
 
 class BootstrapChecks(unittest.TestCase):
@@ -1909,6 +2421,102 @@ class BootstrapChecks(unittest.TestCase):
         self.assertEqual((dest / 'AGENTS.md').read_text(encoding='utf-8'), 'hello')
         proc, data = self.run_bootstrap(bundle, dest)
         self.assertEqual(data['result'], 'FAIL')
+
+    def test_bootstrap_rejects_symlinked_nested_destination(self):
+        box, bundle = self.make_bundle({'nested/victim.txt': 'changed'})
+        outside = box / 'outside'
+        outside.mkdir()
+        sentinel = outside / 'victim.txt'
+        sentinel.write_text('ORIGINAL', encoding='utf-8')
+        dest = box / 'newroot'
+        dest.mkdir()
+        (dest / 'nested').symlink_to(outside, target_is_directory=True)
+        proc, data = self.run_bootstrap(bundle, dest)
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertEqual(sentinel.read_text(encoding='utf-8'), 'ORIGINAL')
+
+    def test_bootstrap_rejects_non_object_manifest_and_entries(self):
+        for label, manifest_bytes in (
+            ('null', b'null'),
+            ('list', b'[]'),
+            ('string entry', json.dumps({'files': ['x']}).encode('utf-8')),
+            ('null entry', json.dumps({'files': [None]}).encode('utf-8')),
+            ('entry missing path', json.dumps({'files': [{'sha256': 'x'}]}).encode('utf-8')),
+        ):
+            tmp = tempfile.TemporaryDirectory(prefix='bootstrap-bad-manifest-')
+            self.addCleanup(tmp.cleanup)
+            base = Path(tmp.name)
+            bundle = base / 'bundle.tar.gz'
+            with tarfile.open(bundle, 'w:gz') as tar:
+                for name, data in (
+                    ('lifecycle-governance/bundle-manifest.json', manifest_bytes),
+                    ('lifecycle-governance/x.txt', b''),
+                ):
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    tar.addfile(info, io.BytesIO(data))
+            proc, data = self.run_bootstrap(bundle, base / 'newroot')
+            self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), (label, proc.stdout, proc.stderr))
+            self.assertNotIn('Traceback', proc.stderr, label)
+
+    def test_bootstrap_rejects_unnormalized_manifest_paths(self):
+        for label, files in (
+            ('dot', {'.': 'x'}),
+            ('double slash', {'a//b': 'x'}),
+            ('dot segment', {'a/./b': 'x'}),
+            ('trailing slash', {'a/b/': 'x'}),
+        ):
+            base, bundle = self.make_bundle(files)
+            proc, data = self.run_bootstrap(bundle, base / 'newroot')
+            self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), (label, proc.stdout, proc.stderr))
+            self.assertNotIn('Traceback', proc.stderr, label)
+
+    def test_bootstrap_rejects_duplicate_manifest_paths(self):
+        tmp = tempfile.TemporaryDirectory(prefix='bootstrap-dup-')
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        bundle = base / 'bundle.tar.gz'
+        payload = b'x'
+        manifest = {
+            'schema_version': 1,
+            'files': [
+                {'path': 'a/b', 'bytes': 1, 'sha256': hashlib.sha256(payload).hexdigest()},
+                {'path': 'a/b', 'bytes': 1, 'sha256': hashlib.sha256(payload).hexdigest()},
+            ],
+        }
+        with tarfile.open(bundle, 'w:gz') as tar:
+            info = tarfile.TarInfo('lifecycle-governance/a/b')
+            info.size = 1
+            tar.addfile(info, io.BytesIO(payload))
+            raw = json.dumps(manifest).encode('utf-8')
+            info = tarfile.TarInfo('lifecycle-governance/bundle-manifest.json')
+            info.size = len(raw)
+            tar.addfile(info, io.BytesIO(raw))
+        proc, data = self.run_bootstrap(bundle, base / 'newroot')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+
+    def test_bootstrap_rejects_conflicting_file_and_parent_paths(self):
+        tmp = tempfile.TemporaryDirectory(prefix='bootstrap-conflict-')
+        self.addCleanup(tmp.cleanup)
+        base = Path(tmp.name)
+        bundle = base / 'bundle.tar.gz'
+        manifest = {'schema_version': 1, 'files': []}
+        contents = [('a', b'x'), ('a/b/c', b'y')]
+        with tarfile.open(bundle, 'w:gz') as tar:
+            for relative, payload in contents:
+                manifest['files'].append(
+                    {'path': relative, 'bytes': len(payload), 'sha256': hashlib.sha256(payload).hexdigest()}
+                )
+                info = tarfile.TarInfo('lifecycle-governance/' + relative)
+                info.size = len(payload)
+                tar.addfile(info, io.BytesIO(payload))
+            raw = json.dumps(manifest).encode('utf-8')
+            info = tarfile.TarInfo('lifecycle-governance/bundle-manifest.json')
+            info.size = len(raw)
+            tar.addfile(info, io.BytesIO(raw))
+        proc, data = self.run_bootstrap(bundle, base / 'newroot')
+        self.assertEqual((proc.returncode, data['result']), (1, 'FAIL'), data)
+        self.assertNotIn('Traceback', proc.stderr)
 
     def test_bootstrap_rejects_tampered_content(self):
         base, bundle = self.make_bundle({'AGENTS.md': 'hello'}, tamper=True)

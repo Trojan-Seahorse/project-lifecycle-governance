@@ -63,6 +63,9 @@ def validate(root, change_dir, data):
             problems.append(f'source escapes project: {relative}')
             continue
         target = root / relative
+        if target.is_symlink() or (target.exists() and not target.resolve(strict=True).is_relative_to(root)):
+            problems.append(f'source escapes project: {relative}')
+            continue
         if not target.is_file():
             problems.append(f'source is missing: {relative}')
             continue
@@ -85,16 +88,52 @@ def measure(root, command, repeats, metric):
     samples = []
     for _ in range(repeats):
         started = time.perf_counter()
-        proc = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=600)
-        elapsed_ms = (time.perf_counter() - started) * 1000
-        if proc.returncode != 0:
-            detail = (proc.stderr or proc.stdout or '').strip()[-400:]
-            return None, f'command exited with {proc.returncode}: {detail}'
         if metric == 'max_rss_kb':
             if resource is None:
                 return None, 'max_rss_kb is unavailable on this platform'
-            samples.append(resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
+            # RUSAGE_CHILDREN.ru_maxrss is a cumulative high-water mark across all
+            # waited-for children, not the peak of this command. Spawn a dedicated
+            # wrapper child and wait4 it to obtain this run's independent rusage.
+            read_fd, write_fd = os.pipe()
+            pid = os.fork()
+            if pid == 0:
+                os.close(read_fd)
+                try:
+                    proc = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=600)
+                    detail = (proc.stderr or proc.stdout or '').strip()[-400:]
+                    os.write(write_fd, json.dumps({'returncode': proc.returncode, 'detail': detail}).encode('utf-8'))
+                    os.close(write_fd)
+                    os._exit(0)
+                except BaseException:
+                    os._exit(127)
+            os.close(write_fd)
+            chunks = []
+            while True:
+                chunk = os.read(read_fd, 4096)
+                if not chunk:
+                    break
+                chunks.append(chunk)
+            os.close(read_fd)
+            _, status, usage = os.wait4(pid, 0)
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            payload = b''.join(chunks)
+            try:
+                result = json.loads(payload.decode('utf-8'))
+            except (UnicodeDecodeError, ValueError):
+                detail = payload.decode('utf-8', 'replace').strip()[-400:]
+                return None, f'measurement subprocess failed: {detail}'
+            if os.WIFSIGNALED(status) or os.WEXITSTATUS(status) != 0:
+                code = -os.WTERMSIG(status) if os.WIFSIGNALED(status) else os.WEXITSTATUS(status)
+                return None, f'command exited with {code}: measurement subprocess failed'
+            if result['returncode'] != 0:
+                return None, f"command exited with {result['returncode']}: {result['detail']}"
+            samples.append(usage.ru_maxrss)
         else:
+            proc = subprocess.run(command, cwd=root, capture_output=True, text=True, timeout=600)
+            elapsed_ms = (time.perf_counter() - started) * 1000
+            if proc.returncode != 0:
+                detail = (proc.stderr or proc.stdout or '').strip()[-400:]
+                return None, f'command exited with {proc.returncode}: {detail}'
             samples.append(round(elapsed_ms, 3))
     return samples, None
 
@@ -140,6 +179,8 @@ def check(root, change, write=True):
     except ValueError as exc:
         return {'result': 'FAIL', 'change': change, 'problems': [str(exc)]}
     perf_path = change_dir / 'perf.json'
+    if perf_path.is_symlink() or (perf_path.exists() and not perf_path.resolve(strict=True).is_relative_to(root)):
+        return {'result': 'FAIL', 'change': change, 'problems': ['perf.json symlink escapes project']}
     if not perf_path.is_file():
         return {'result': 'SKIP', 'change': change, 'problems': ['No perf.json; performance budget not declared']}
     try:
@@ -205,7 +246,12 @@ def check(root, change, write=True):
         )
     if write:
         receipt = root / 'evidence' / 'perf.json'
-        receipt.parent.mkdir(exist_ok=True)
+        evidence = receipt.parent
+        if evidence.is_symlink() or (evidence.exists() and not evidence.resolve(strict=True).is_relative_to(root)):
+            raise ValueError('evidence must be a directory inside the project root')
+        if receipt.is_symlink():
+            raise ValueError('evidence/perf.json must be a regular file inside the project root')
+        evidence.mkdir(exist_ok=True)
         receipt.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return report
 

@@ -144,6 +144,21 @@ def receipt_status(root, relative, required_sources=()):
                 or hashlib.sha256(source.read_bytes()).hexdigest() != expected
             ):
                 raise ValueError(f'Source changed or escapes project: {name}')
+        if relative == 'evidence/mechanism-smoke.json' and status == 'PASS':
+            checks = data.get('checks')
+            required_checks = (
+                'malformed_spec_rejected',
+                'uncompleted_tasks_visible',
+                'final_file_read_back',
+                'tamper_detected_by_fixture',
+                'spec_merged_on_archive',
+                'archive_readable_in_new_process',
+            )
+            if not isinstance(checks, dict) or any(checks.get(name) is not True for name in required_checks):
+                raise ValueError('Mechanism smoke receipt does not show all checks passing')
+        if relative == 'evidence/resume-path.json' and status == 'PASS':
+            if data.get('selection') not in ('IDLE', 'READY', 'ALL_DONE'):
+                raise ValueError('Resume receipt does not describe a valid PASS selection')
         if relative == 'evidence/project-rules-load.json' and status == 'PASS':
             target = Path(data['target']).resolve(strict=True)
             expected_target = (root / 'AGENTS.md').resolve(strict=True)
@@ -155,8 +170,25 @@ def receipt_status(root, relative, required_sources=()):
             commands = data.get('commands')
             if not isinstance(commands, list) or not commands:
                 raise ValueError('Code gate receipt lacks command results')
-            if any(not isinstance(row, dict) or row.get('exit_code') != 0 for row in commands):
-                raise ValueError('Code gate receipt has failed commands')
+            expected_argv = [
+                ['--version'],
+                ['check', '--no-cache', 'scripts', 'tests'],
+                ['format', '--no-cache', '--check', 'scripts', 'tests'],
+            ]
+            if len(commands) != len(expected_argv) or any(
+                not isinstance(row, dict)
+                or row.get('exit_code') != 0
+                or not isinstance(row.get('argv'), list)
+                or len(row['argv']) < 2
+                or Path(row['argv'][0]).name != 'ruff'
+                or not isinstance(row.get('stdout'), str)
+                or not isinstance(row.get('stderr'), str)
+                for row in commands
+            ):
+                raise ValueError('Code gate receipt has failed or incomplete commands')
+            for row, expected in zip(commands, expected_argv):
+                if row['argv'][1:] != expected:
+                    raise ValueError('Code gate receipt commands differ from pinned gate')
         if relative in ('evidence/bounded-agent.json', 'evidence/bounded-boundary.json') and status == 'PASS':
             validate_boundary(data)
             if relative.endswith('bounded-agent.json'):

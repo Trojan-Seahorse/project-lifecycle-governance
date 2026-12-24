@@ -50,14 +50,34 @@ def bootstrap(bundle, dest):
         manifest_name = PREFIX + 'bundle-manifest.json'
         if manifest_name not in members:
             return {'result': 'FAIL', 'problems': ['bundle-manifest.json is missing']}
-        manifest = json.loads(tar.extractfile(members[manifest_name]).read().decode('utf-8'))
+        try:
+            manifest = json.loads(tar.extractfile(members[manifest_name]).read().decode('utf-8'))
+        except (UnicodeDecodeError, ValueError) as exc:
+            return {'result': 'FAIL', 'problems': [f'bundle manifest is unreadable: {exc}']}
+        if not isinstance(manifest, dict):
+            return {'result': 'FAIL', 'problems': ['bundle manifest must be an object']}
         files = manifest.get('files')
         if not isinstance(files, list) or not files:
             return {'result': 'FAIL', 'problems': ['bundle manifest has no files']}
+        seen_paths = set()
         for entry in files:
+            if not isinstance(entry, dict):
+                return {'result': 'FAIL', 'problems': ['bundle manifest entry must be an object']}
             relative = entry.get('path')
-            if not isinstance(relative, str) or Path(relative).is_absolute() or '..' in Path(relative).parts:
+            if not isinstance(relative, str) or not relative:
                 return {'result': 'FAIL', 'problems': [f'unsafe path: {relative}']}
+            parsed = Path(relative)
+            if (
+                parsed.is_absolute()
+                or '..' in parsed.parts
+                or parsed.as_posix() != relative
+                or relative.endswith('/')
+                or relative in ('.', '..')
+            ):
+                return {'result': 'FAIL', 'problems': [f'unsafe path: {relative}']}
+            if relative in seen_paths:
+                return {'result': 'FAIL', 'problems': [f'duplicate path in manifest: {relative}']}
+            seen_paths.add(relative)
             name = PREFIX + relative
             if name not in members:
                 return {'result': 'FAIL', 'problems': [f'missing in bundle: {relative}']}
@@ -65,8 +85,21 @@ def bootstrap(bundle, dest):
             if hashlib.sha256(content).hexdigest() != entry.get('sha256'):
                 return {'result': 'FAIL', 'problems': [f'sha mismatch: {relative}']}
         dest.mkdir(parents=True, exist_ok=True)
+        resolved_dest = dest.resolve(strict=True)
         for entry in files:
             target = dest / entry['path']
+            relative_parent = target.parent.relative_to(dest)
+            cursor = resolved_dest
+            for part in relative_parent.parts:
+                cursor = cursor / part
+                if cursor.is_symlink() or (
+                    cursor.exists() and not cursor.resolve(strict=True).is_relative_to(resolved_dest)
+                ):
+                    return {'result': 'FAIL', 'problems': [f'unsafe destination path: {entry["path"]}']}
+            if target.is_symlink() or (
+                target.exists() and not target.resolve(strict=True).is_relative_to(resolved_dest)
+            ):
+                return {'result': 'FAIL', 'problems': [f'unsafe destination path: {entry["path"]}']}
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(tar.extractfile(members[PREFIX + entry['path']]).read())
         (dest / 'bundle-manifest.json').write_bytes(tar.extractfile(members[manifest_name]).read())

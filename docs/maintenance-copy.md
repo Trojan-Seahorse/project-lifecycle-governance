@@ -9,8 +9,9 @@
 
 ## 同步规则（改探针时）
 
-1. 从目标根复制 3 个文件到副本 `scripts/`（逐字节一致）：
-   `probe_bounded_handoff.py`、`bounded_fixture.py`、`evidence_state.py`
+1. 从目标根复制 3 个脚本到副本 `scripts/`（逐字节一致）：
+   `probe_bounded_handoff.py`、`bounded_fixture.py`、`evidence_state.py`；
+   并同步副本根的 `AGENTS.md`（收据绑定它，不同步会 `FAIL: Source changed`）
 2. 在副本根执行（`cd` 到副本）：
    ```sh
    python3 scripts/probe_bounded_handoff.py boundary --root .

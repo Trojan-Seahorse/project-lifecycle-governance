@@ -2,7 +2,7 @@
 
 from pathlib import Path
 import argparse
-import importlib
+import ast
 import json
 import re
 import sys
@@ -30,35 +30,86 @@ def parse_scenarios(change_dir):
     return pairs
 
 
+def _has_assertion(node):
+    for child in ast.walk(node):
+        if isinstance(child, ast.Call):
+            func = child.func
+            name = func.id if isinstance(func, ast.Name) else (func.attr if isinstance(func, ast.Attribute) else '')
+            if name.startswith('assert') or name.startswith('fail'):
+                return True
+        if isinstance(child, ast.Assert):
+            return True
+        if isinstance(child, ast.Raise):
+            return True
+    return False
+
+
+def _check_test_body(root, test_id, target):
+    parts = test_id.split('.')
+    module_file = root / ('.'.join(parts[:2]).replace('.', '/') + '.py')
+    if (
+        not module_file.is_file()
+        or module_file.is_symlink()
+        or not module_file.resolve(strict=True).is_relative_to(root)
+    ):
+        return True, None
+    try:
+        tree = ast.parse(module_file.read_text(encoding='utf-8'))
+    except (OSError, SyntaxError) as exc:
+        return False, f'test module is unreadable: {exc}'
+    name = parts[-1]
+    if len(parts) >= 4:
+        cls = next((node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == parts[2]), None)
+        node = (
+            next((item for item in cls.body if isinstance(item, ast.FunctionDef) and item.name == name), None)
+            if cls
+            else None
+        )
+    else:
+        node = next((item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name == name), None)
+    if node is None:
+        return True, None
+    if not name.startswith('test_'):
+        return False, 'target is not a test_ function'
+    if not _has_assertion(node):
+        return False, 'test target has no assertions'
+    return True, None
+
+
 def resolve_test(root, test_id):
+    """Resolve a test target statically; never import test modules during a check."""
     if not test_id.startswith('tests.'):
         return False, 'test id must start with tests.'
     parts = test_id.split('.')
-    sys.path.insert(0, str(root))
-    try:
-        importlib.invalidate_caches()
-        for cut in range(len(parts), 0, -1):
-            module_name = '.'.join(parts[:cut])
-            module_file = root / (module_name.replace('.', '/') + '.py')
-            if not module_file.is_file():
-                continue
-            try:
-                # module_name is limited to files under <root>/tests (checked above)
-                # nosemgrep: python.lang.security.audit.non-literal-import.non-literal-import
-                module = importlib.import_module(module_name)
-            except ImportError:
-                continue
-            target = module
-            for attr in parts[cut:]:
-                target = getattr(target, attr)
-            if callable(target):
-                return True, None
-            return False, 'target is not callable'
+    if len(parts) < 3 or parts[1].startswith('_') or '..' in parts:
+        return False, 'invalid test id'
+    module_file = root / ('.'.join(parts[:2]).replace('.', '/') + '.py')
+    if not module_file.is_file():
         return False, 'module is not importable'
-    except (AttributeError, ValueError) as exc:
-        return False, str(exc)
-    finally:
-        sys.path.remove(str(root))
+    if module_file.is_symlink() or not module_file.resolve(strict=True).is_relative_to(root):
+        return False, 'test module escapes project'
+    try:
+        tree = ast.parse(module_file.read_text(encoding='utf-8'))
+    except (OSError, SyntaxError) as exc:
+        return False, f'test module is unreadable: {exc}'
+    defined = set()
+    cls = None
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defined.add(node.name)
+        if isinstance(node, ast.ClassDef) and node.name == parts[2]:
+            cls = node
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    defined.add(target.id)
+    if parts[2] not in defined:
+        return False, 'target is not defined in test module'
+    if len(parts) == 4 and cls is not None:
+        methods = {item.name for item in cls.body if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        if parts[3] not in methods:
+            return False, 'target is not defined in test class'
+    return _check_test_body(root, test_id, None)
 
 
 def check(root, change):
@@ -72,12 +123,18 @@ def check(root, change):
     if not scenarios:
         problems.append('delta spec has no scenarios')
     acceptance_path = change_dir / 'acceptance.json'
+    if acceptance_path.is_symlink() or (
+        acceptance_path.exists() and not acceptance_path.resolve(strict=True).is_relative_to(root)
+    ):
+        return {'result': 'FAIL', 'change': change, 'problems': ['acceptance.json symlink escapes project']}
     if not acceptance_path.is_file():
         return {'result': 'FAIL', 'change': change, 'problems': ['acceptance.json is missing']}
     try:
         data = json.loads(acceptance_path.read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:
         return {'result': 'FAIL', 'change': change, 'problems': [f'acceptance.json is unreadable: {exc}']}
+    if not isinstance(data, dict):
+        return {'result': 'FAIL', 'change': change, 'problems': ['acceptance.json must be an object']}
     if data.get('schema_version') != 1:
         problems.append('schema_version must be 1')
     if data.get('change') != change:

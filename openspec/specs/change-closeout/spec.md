@@ -8,14 +8,14 @@
 
 ### Requirement: Acceptance mapping
 
-每个变更 SHALL 在 change 目录提供 `acceptance.json`，覆盖 delta 规格中的全部 Scenario，且每个 clause 指向一个可导入的测试；缺少 `rollback` 或映射不完整的校验 SHALL 返回 FAIL。`acceptance.json` MAY 含 `risk_triggers` 列表（枚举 `irreversible`、`release`、`security`、`external_cost`、`unknown`）；非法取值 SHALL 返回 FAIL。
+每个变更 SHALL 在 change 目录提供 `acceptance.json`，覆盖 delta 规格中的全部 Scenario，且每个 clause 静态指向项目内 `tests.` 下有断言的 `test_*` 测试（不导入测试模块）；缺少 `rollback` 或映射不完整的校验 SHALL 返回 FAIL。`acceptance.json` MAY 含 `risk_triggers` 列表（枚举 `irreversible`、`release`、`security`、`external_cost`、`unknown`）；非法取值 SHALL 返回 FAIL。
 
 #### Scenario: All scenarios are mapped
-- **WHEN** 对某变更执行 `verify_acceptance.py --change <name>` 且 `acceptance.json` 覆盖全部 Scenario、测试可导入、rollback 非空
+- **WHEN** 对某变更执行 `verify_acceptance.py --change <name>` 且 `acceptance.json` 覆盖全部 Scenario、测试静态有效、rollback 非空
 - **THEN** 返回 PASS
 
 #### Scenario: A scenario is unmapped or test is missing
-- **WHEN** 任一 Scenario 未映射，或 clause 的 test 不能被导入
+- **WHEN** 任一 Scenario 未映射，或 clause 的 test 缺失、无断言、非 `test_*` 或越出项目根
 - **THEN** 返回 FAIL 并列出问题
 
 #### Scenario: Rollback is missing
@@ -26,9 +26,13 @@
 - **WHEN** `acceptance.json` 的 `risk_triggers` 含枚举以外的值或不是列表
 - **THEN** 返回 FAIL 并指出 risk_triggers 问题
 
+#### Scenario: Acceptance record is a symlink outside the change
+- **WHEN** `acceptance.json` 是指向变更目录之外的符号链接
+- **THEN** `verify_acceptance.py` 与 `verify_signoff.py` 返回 `FAIL`
+
 ### Requirement: Signoff record
 
-变更 SHALL 仅当 `acceptance.json` 的 `risk_triggers` 非空时要求 `signoff.json`：无 trigger 且无签核返回 `SKIP`；有 trigger 而无签核返回 `NOT_RUN`。存在签核时，只有决定为 accept/reject、绑定证据摘要与当前文件一致且为 PASS 才通过；证据变化返回 `FAIL`。
+变更 SHALL 仅当 `acceptance.json` 的 `risk_triggers` 非空时要求 `signoff.json`：无 trigger 且无签核返回 `SKIP`；有 trigger 而无签核返回 `NOT_RUN`。存在签核时，只有决定为 `accept`、绑定证据摘要与当前项目内文件一致且为 PASS 才通过；`reject`、损坏或越界的 `acceptance.json`、证据路径符号链接越界与证据变化均返回 `FAIL`。
 
 #### Scenario: No signoff yet
 - **WHEN** `acceptance.json` 的 `risk_triggers` 为空且变更目录没有 `signoff.json`
@@ -77,6 +81,10 @@
 #### Scenario: Signature does not verify
 - **WHEN** `.sig` 存在但 identity 不匹配
 - **THEN** 返回 FAIL
+
+#### Scenario: Signature file is a symlink outside the project
+- **WHEN** 签名文件 `.sig` 是指向项目根外的符号链接
+- **THEN** 签名与验签均返回 `FAIL`，不跟随链接写入或读取
 
 ### Requirement: Unified closeout entry points
 

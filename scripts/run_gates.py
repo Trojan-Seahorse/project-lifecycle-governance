@@ -48,6 +48,8 @@ def validate(data):
 def check(root, write=True):
     root = Path(root).resolve(strict=True)
     path = root / 'gates.json'
+    if path.is_symlink() or (path.exists() and not path.resolve(strict=True).is_relative_to(root)):
+        return {'result': 'FAIL', 'problems': ['gates.json symlink escapes project']}
     if not path.is_file():
         return {'result': 'SKIP', 'problems': ['No gates.json; stack gates not declared']}
     try:
@@ -56,6 +58,12 @@ def check(root, write=True):
         return {'result': 'FAIL', 'problems': [f'gates.json is unreadable: {exc}']}
     problems = validate(data)
     if problems:
+        if write:
+            receipt = root / 'evidence' / 'gates.json'
+            if receipt.is_symlink():
+                raise ValueError('evidence/gates.json must be a regular file inside the project root')
+            if receipt.is_file():
+                receipt.unlink()
         return {'result': 'FAIL', 'problems': problems}
     results = []
     failed_required = False
@@ -107,7 +115,12 @@ def check(root, write=True):
     }
     if write:
         receipt = root / 'evidence' / 'gates.json'
-        receipt.parent.mkdir(exist_ok=True)
+        if receipt.is_symlink():
+            raise ValueError('evidence/gates.json must be a regular file inside the project root')
+        evidence = receipt.parent
+        if evidence.is_symlink() or (evidence.exists() and not evidence.resolve(strict=True).is_relative_to(root)):
+            raise ValueError('evidence must be a directory inside the project root')
+        evidence.mkdir(exist_ok=True)
         receipt.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     return report
 
@@ -120,7 +133,7 @@ def main():
     try:
         report = check(args.root, write=not args.no_write)
     except (OSError, ValueError) as exc:
-        print(json.dumps({'result': 'FAIL', 'error': str(exc)}, ensure_ascii=False))
+        print(json.dumps({'result': 'FAIL', 'problems': [str(exc)]}, ensure_ascii=False))
         return 1
     print(json.dumps(report, ensure_ascii=False))
     return 0 if report['result'] in ('PASS', 'SKIP') else 1

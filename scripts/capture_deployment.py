@@ -14,6 +14,11 @@ from evidence_state import build_manifest
 def capture(root):
     root = Path(root).resolve(strict=True)
     target = root / 'deployment.json'
+    if target.is_symlink() or (target.exists() and not target.resolve(strict=True).is_relative_to(root)):
+        raise ValueError('deployment.json must be a regular file inside the project root')
+    evidence = root / 'evidence'
+    if evidence.is_symlink() or (evidence.exists() and not evidence.resolve(strict=True).is_relative_to(root)):
+        raise ValueError('evidence must be a directory inside the project root')
     previous = json.loads(target.read_text(encoding='utf-8')) if target.is_file() else {}
     if not isinstance(previous, dict):
         raise ValueError('Deployment manifest must be an object')
@@ -50,7 +55,6 @@ def capture(root):
         'records': records,
         'limits': ['CLI and specification checks only; not model adherence or effectiveness'],
     }
-    evidence = root / 'evidence'
     evidence.mkdir(exist_ok=True)
     (evidence / 'new-process-check.json').write_text(
         json.dumps(receipt, ensure_ascii=False, indent=2) + '\n', encoding='utf-8'

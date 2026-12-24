@@ -22,14 +22,27 @@ def check(root, change, signers=None, identity=None):
         return {'result': 'FAIL', 'change': change, 'problems': [str(exc)]}
     triggers = []
     acceptance_path = change_dir / 'acceptance.json'
+    if acceptance_path.is_symlink() or (
+        acceptance_path.exists() and not acceptance_path.resolve(strict=True).is_relative_to(change_dir)
+    ):
+        return {'result': 'FAIL', 'change': change, 'problems': ['acceptance.json symlink escapes change directory']}
     if acceptance_path.is_file():
         try:
             acceptance_data = json.loads(acceptance_path.read_text(encoding='utf-8'))
-        except (OSError, ValueError):
-            acceptance_data = {}
+        except (OSError, ValueError) as exc:
+            return {'result': 'FAIL', 'change': change, 'problems': [f'acceptance.json is unreadable: {exc}']}
+        if not isinstance(acceptance_data, dict):
+            return {'result': 'FAIL', 'change': change, 'problems': ['acceptance.json must be an object']}
         raw = acceptance_data.get('risk_triggers')
         if isinstance(raw, list):
-            triggers = [item for item in raw if isinstance(item, str) and item in RISK_TRIGGERS]
+            invalid = [item for item in raw if not isinstance(item, str) or item not in RISK_TRIGGERS]
+            if invalid:
+                return {
+                    'result': 'FAIL',
+                    'change': change,
+                    'problems': ['risk_triggers must be a list of: ' + ', '.join(RISK_TRIGGERS)],
+                }
+            triggers = raw
     path = change_dir / 'signoff.json'
     if not path.is_file():
         if triggers:
@@ -49,6 +62,8 @@ def check(root, change, signers=None, identity=None):
         data = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError) as exc:
         return {'result': 'FAIL', 'change': change, 'problems': [f'signoff.json is unreadable: {exc}']}
+    if not isinstance(data, dict):
+        return {'result': 'FAIL', 'change': change, 'problems': ['signoff.json must be an object']}
     problems = []
     if data.get('schema_version') != 1:
         problems.append('schema_version must be 1')
@@ -57,10 +72,18 @@ def check(root, change, signers=None, identity=None):
     decision = data.get('decision')
     if decision not in ('accept', 'reject'):
         problems.append('decision must be accept or reject')
+    elif decision == 'reject':
+        problems.append('reject decision cannot be signed off as PASS')
     if not isinstance(data.get('reviewer'), str) or not data['reviewer'].strip():
         problems.append('reviewer is missing')
     acceptance = data.get('acceptance')
-    if not isinstance(acceptance, str) or not (change_dir / acceptance).is_file():
+    acceptance_file = (change_dir / acceptance).resolve(strict=True) if isinstance(acceptance, str) else None
+    if (
+        not isinstance(acceptance, str)
+        or acceptance_file is None
+        or not acceptance_file.is_relative_to(change_dir.resolve(strict=True))
+        or not acceptance_file.is_file()
+    ):
         problems.append('acceptance record is missing')
     rollback = data.get('rollback')
     if not isinstance(rollback, str) or not rollback.strip():
@@ -80,6 +103,9 @@ def check(root, change, signers=None, identity=None):
             problems.append(f'evidence path is not under evidence/: {relative}')
             continue
         target = root / relative
+        if target.is_symlink() or (target.exists() and not target.resolve(strict=True).is_relative_to(root)):
+            problems.append(f'evidence path escapes project: {relative}')
+            continue
         if not target.is_file():
             problems.append(f'evidence is missing: {relative}')
             continue

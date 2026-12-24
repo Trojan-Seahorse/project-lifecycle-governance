@@ -45,15 +45,28 @@ DEFAULT_EXPECTATIONS = {'title': '# 项目工程规范 · Agent 工作入口', '
 def expectations(root):
     expected = dict(DEFAULT_EXPECTATIONS)
     path = Path(root) / 'scaffold.json'
+    if path.is_symlink() or (
+        path.exists() and not path.resolve(strict=True).is_relative_to(Path(root).resolve(strict=True))
+    ):
+        raise ValueError('scaffold.json must be a regular file inside the project root')
     if path.is_file():
         data = json.loads(path.read_text(encoding='utf-8'))
-        section = data.get('project_rules') if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            raise ValueError('scaffold.json must be a JSON object')
+        section = data.get('project_rules')
+        if section is not None and not isinstance(section, dict):
+            raise ValueError('scaffold.json project_rules must be an object')
         if isinstance(section, dict):
             for key in ('title', 'rules'):
                 if key in section:
                     expected[key] = section[key]
-    if not isinstance(expected['title'], str) or not isinstance(expected['rules'], int):
-        raise ValueError('scaffold.json project_rules must provide a string title and an integer rules count')
+    if (
+        not isinstance(expected['title'], str)
+        or not expected['title'].strip()
+        or type(expected['rules']) is not int
+        or expected['rules'] < 1
+    ):
+        raise ValueError('scaffold.json project_rules must provide a string title and a positive integer rules count')
     return expected
 
 
@@ -108,6 +121,9 @@ def main():
             )
             return 2
         raise
+    except (OSError, ValueError) as exc:
+        print(json.dumps({'result': 'FAIL', 'problems': [str(exc)]}, ensure_ascii=False))
+        return 1
     validate_probe_results(inside, outside, expected['rules'])
     report = {
         'schema_version': 1,
@@ -135,9 +151,18 @@ def main():
         ],
     }
     if not args.no_write:
-        evidence = root / 'evidence/project-rules-load.json'
-        evidence.parent.mkdir(parents=True, exist_ok=True)
-        evidence.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+        try:
+            evidence = root / 'evidence/project-rules-load.json'
+            directory = evidence.parent
+            if directory.is_symlink():
+                raise ValueError('evidence must be a directory inside the project root')
+            if evidence.is_symlink() or (evidence.exists() and not evidence.resolve(strict=True).is_relative_to(root)):
+                raise ValueError('evidence/project-rules-load.json must be a regular file inside the project root')
+            directory.mkdir(parents=True, exist_ok=True)
+            evidence.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n')
+        except (OSError, ValueError) as exc:
+            print(json.dumps({'result': 'FAIL', 'problems': [str(exc)]}, ensure_ascii=False))
+            return 1
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 

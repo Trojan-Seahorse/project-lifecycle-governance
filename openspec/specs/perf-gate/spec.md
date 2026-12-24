@@ -15,7 +15,7 @@
 - **THEN** `verify_perf.py` 返回 `SKIP`（退出码 0）且不写收据
 
 #### Scenario: Invalid performance budget record
-- **WHEN** `perf.json` 缺少 threshold、metric 不在枚举内或 repeats 越界
+- **WHEN** `perf.json` 缺少 threshold、metric 不在枚举内、repeats 越界，或 `sources` 指向项目根外的符号链接
 - **THEN** 返回 `FAIL` 并指出问题
 
 ### Requirement: Performance measurement receipt
@@ -37,6 +37,10 @@
 #### Scenario: No-write inspect mode
 - **WHEN** 带 `--no-write` 运行
 - **THEN** 结果相同但不创建或更新 `evidence/perf.json`
+
+#### Scenario: RSS samples are per command
+- **WHEN** `metric` 为 `max_rss_kb` 且连续测量不同命令
+- **THEN** 每个样本只反映该次命令自身的最大常驻内存，不继承此前子进程的峰值
 
 ### Requirement: Optional hyperfine engine
 

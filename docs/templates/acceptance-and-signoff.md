@@ -18,7 +18,7 @@
 规则：
 
 - `clauses` 必须覆盖该 change 的 delta 规格里每个 `### Requirement` × `#### Scenario` 组合，且不引用不存在的 Scenario。
-- `test` 必须是可导入的测试标识（`module.Class.method`），由 `scripts/verify_acceptance.py --change <name>` 校验。
+- `test` 必须是 `tests.` 下的测试标识（`tests.module.Class.test_*` 或 `tests.module.test_*`），由 `scripts/verify_acceptance.py --change <name>` 静态校验命名、断言与路径边界；校验不导入测试模块。
 - `rollback` 必填：写清怎么撤回（命令/文件/步骤）。
 - `risk_triggers` 可选，枚举 `irreversible` / `release` / `security` / `external_cost` / `unknown`；非空时必须有 `signoff.json`，为空时无需签核（`verify_signoff.py` 返回 `SKIP`，退出码 0）。
 

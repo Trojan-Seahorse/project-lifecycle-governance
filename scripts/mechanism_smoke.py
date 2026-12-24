@@ -8,6 +8,7 @@ from pathlib import Path
 import argparse
 import hashlib
 import json
+import shutil
 import subprocess
 import tempfile
 from datetime import datetime, timezone
@@ -45,6 +46,13 @@ def main(args=None):
     if not workspace.is_dir():
         raise ValueError(f'Workspace root is not a directory: {workspace}')
     fixture = Path(tempfile.mkdtemp(prefix='lifecycle-mechanism-'))
+    try:
+        _run(fixture, workspace)
+    finally:
+        shutil.rmtree(fixture, ignore_errors=True)
+
+
+def _run(fixture, workspace):
     name = 'verify-delivery-receipt'
     call(['init', '--scope', 'project', '--tools', 'none', '--language', 'zh-CN', '--no-animation'], fixture)
     call(['new', 'change', name], fixture)
@@ -101,6 +109,7 @@ def main(args=None):
         'tool': 'OpenSpec',
         'version': '2.4.1',
         'fixture': str(fixture),
+        'fixture_removed': True,
         'result': 'PASS',
         'checks': {
             'malformed_spec_rejected': True,
@@ -119,7 +128,14 @@ def main(args=None):
         'cli_calls': LOG,
     }
     dest = workspace / 'evidence/mechanism-smoke.json'
-    dest.parent.mkdir(parents=True, exist_ok=True)
+    evidence_dir = dest.parent
+    if evidence_dir.is_symlink() or (
+        evidence_dir.exists() and not evidence_dir.resolve(strict=True).is_relative_to(workspace)
+    ):
+        raise ValueError('evidence must be a directory inside the project root')
+    if dest.is_symlink() or (dest.exists() and not dest.resolve(strict=True).is_relative_to(workspace)):
+        raise ValueError('evidence/mechanism-smoke.json must be a regular file inside the project root')
+    evidence_dir.mkdir(parents=True, exist_ok=True)
     dest.write_text(json.dumps(summary, ensure_ascii=False, indent=2))
     print(json.dumps({k: v for k, v in summary.items() if k not in ('cli_calls',)}, ensure_ascii=False))
 
@@ -132,6 +148,10 @@ if __name__ == '__main__':
         workspace = args.root.resolve()
         if workspace.is_dir():
             dest = workspace / 'evidence/mechanism-smoke-failure.json'
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_text(json.dumps(LOG, ensure_ascii=False, indent=2))
+            evidence_dir = dest.parent
+            if not (
+                evidence_dir.is_symlink() or (dest.exists() and not dest.resolve(strict=True).is_relative_to(workspace))
+            ):
+                evidence_dir.mkdir(parents=True, exist_ok=True)
+                dest.write_text(json.dumps(LOG, ensure_ascii=False, indent=2))
         raise

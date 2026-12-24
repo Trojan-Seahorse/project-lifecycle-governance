@@ -29,6 +29,10 @@ def sign(root, relative, key):
     tool = ssh_keygen()
     target = resolve_inside(root, relative)
     signature = target.with_name(target.name + '.sig')
+    if signature.is_symlink():
+        raise ValueError(f'Signature path is a symlink: {relative}.sig')
+    if signature.exists():
+        raise ValueError(f'Signature already exists; remove it before signing: {relative}.sig')
     proc = subprocess.run(
         [tool, '-Y', 'sign', '-f', str(key), '-n', NAMESPACE, str(target)],
         capture_output=True,
@@ -44,6 +48,10 @@ def verify(root, relative, signers, identity):
     tool = ssh_keygen()
     target = resolve_inside(root, relative)
     signature = target.with_name(target.name + '.sig')
+    if signature.is_symlink() or (
+        signature.exists() and not signature.resolve(strict=True).is_relative_to(Path(root).resolve(strict=True))
+    ):
+        return {'result': 'FAIL', 'file': relative, 'reason': 'Signature path is a symlink outside project'}
     if not signature.is_file():
         return {'result': 'NOT_RUN', 'file': relative, 'reason': 'Signature file is missing'}
     with target.open('rb') as handle:

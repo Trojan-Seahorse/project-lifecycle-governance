@@ -16,6 +16,7 @@ DEFAULT_ROOT_FILES = {
     'ruff.toml',
     '.gitignore',
     'deployment.json',
+    'bundle-manifest.json',
 }
 DEFAULT_ROOT_DIRS = {'docs', 'research', 'openspec', 'scripts', 'tests', 'evidence'}
 REQUIRED_IGNORES = ('evidence/', 'deployment.json', '.ruff_cache/', '__pycache__/')
@@ -25,12 +26,23 @@ def load_allowed(root):
     files = set(DEFAULT_ROOT_FILES)
     dirs = set(DEFAULT_ROOT_DIRS)
     path = root / 'scaffold.json'
+    if path.is_symlink():
+        raise ValueError('scaffold.json must be a regular file inside the project root')
     if path.is_file():
         data = json.loads(path.read_text(encoding='utf-8'))
-        section = data.get('workspace') if isinstance(data, dict) else None
+        if not isinstance(data, dict):
+            raise ValueError('scaffold.json must be a JSON object')
+        section = data.get('workspace')
+        if section is not None and not isinstance(section, dict):
+            raise ValueError('scaffold.json workspace must be an object')
         if isinstance(section, dict):
-            files.update(section.get('root_files') or [])
-            dirs.update(section.get('root_dirs') or [])
+            for key, target in (('root_files', files), ('root_dirs', dirs)):
+                value = section.get(key)
+                if value is None:
+                    continue
+                if not isinstance(value, list) or any(not isinstance(item, str) or not item for item in value):
+                    raise ValueError(f'scaffold.json workspace.{key} must be a list of non-empty strings')
+                target.update(value)
     return files, dirs
 
 
@@ -42,12 +54,17 @@ def check(root):
         name = entry.name
         if name.startswith('.'):
             continue
+        if entry.is_symlink() or not entry.resolve(strict=True).is_relative_to(root):
+            problems.append(f'root entry escapes project: {name}')
+            continue
         if entry.is_dir():
             if name not in dirs:
                 problems.append(f'unexpected root directory: {name}')
         elif name not in files:
             problems.append(f'unexpected root file: {name}')
     gitignore = root / '.gitignore'
+    if gitignore.is_symlink() or (gitignore.exists() and not gitignore.resolve(strict=True).is_relative_to(root)):
+        raise ValueError('.gitignore must be a regular file inside the project root')
     if gitignore.is_file():
         text = gitignore.read_text(encoding='utf-8')
         for token in REQUIRED_IGNORES:

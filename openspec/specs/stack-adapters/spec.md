@@ -15,7 +15,7 @@
 - **THEN** `run_gates.py` 返回 `SKIP`（退出码 0）且不写收据
 
 #### Scenario: Invalid gates record
-- **WHEN** `gates.json` 的 `command` 为空或缺少 `id`
+- **WHEN** `gates.json` 的 `command` 为空或缺少 `id`，或 `gates.json` 是指向项目根外的符号链接
 - **THEN** 返回 `FAIL` 并指出问题
 
 ### Requirement: Gate runner receipt

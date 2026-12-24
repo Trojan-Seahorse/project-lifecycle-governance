@@ -24,6 +24,10 @@ def sources_for(root):
     for target in TARGETS:
         files.extend(p for p in sorted((root / target).rglob('*.py')) if '__pycache__' not in p.parts)
     config = root / 'ruff.toml'
+    if config.is_symlink() or (
+        config.exists() and not config.resolve(strict=True).is_relative_to(root.resolve(strict=True))
+    ):
+        raise ValueError('ruff.toml symlink escapes project')
     if config.is_file():
         files.append(config)
     return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in files}
@@ -72,13 +76,19 @@ def main():
     args = parser.parse_args()
     try:
         report = run_gate(args.root)
+        if not args.no_write:
+            root = Path(args.root).resolve(strict=True)
+            target = root / 'evidence/code-gate.json'
+            evidence = target.parent
+            if evidence.is_symlink() or (evidence.exists() and not evidence.resolve(strict=True).is_relative_to(root)):
+                raise ValueError('evidence must be a directory inside the project root')
+            if target.is_symlink():
+                raise ValueError('evidence/code-gate.json must be a regular file inside the project root')
+            evidence.mkdir(exist_ok=True)
+            target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     except (OSError, ValueError) as exc:
-        print(json.dumps({'result': 'FAIL', 'error': str(exc)}, ensure_ascii=False))
+        print(json.dumps({'result': 'FAIL', 'problems': [str(exc)]}, ensure_ascii=False))
         return 1
-    if not args.no_write:
-        target = Path(args.root).resolve() / 'evidence/code-gate.json'
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(report, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     print(
         json.dumps({k: report[k] for k in ('result', 'tool', 'version', 'reason') if k in report}, ensure_ascii=False)
     )
